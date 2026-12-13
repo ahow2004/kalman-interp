@@ -13,7 +13,7 @@ from kalmanterp.das import run_das
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", default="tool_results")
 ap.add_argument("--zoo", default="ahow2004/kalmanterp-zoo")
-ap.add_argument("--skip", nargs="*", default=[], help="any of: probes sae steering circuits das das_k")
+ap.add_argument("--skip", nargs="*", default=[], help="any of: probes sae steering circuits das das_k das_coast")
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 zoo = kt.load_zoo(a.zoo)
@@ -42,4 +42,5 @@ step("sae", lambda: {"topk": run_sae(zoo, layers=(1, 3), arch="topk"),
 step("das", lambda: run_das(zoo))
 step("das_k", lambda: run_das(zoo, models=["nope_s0", "rope_s0"], layers=(1, 3), ks=(1, 2, 4, 8, 16),
                               include_untrained=False))
+step("das_coast", lambda: run_das(zoo, layers=(0, 1, 2, 3), ks=(1, 2, 4, 8), coast=True, windows=(1, 4, 8)))
 print("ALL_TOOLS_DONE", flush=True)
