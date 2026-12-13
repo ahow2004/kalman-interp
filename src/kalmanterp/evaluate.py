@@ -202,6 +202,9 @@ def main():
     ap.add_argument("--das_k", type=int, nargs="*", default=[4], help="DAS subspace sizes (default: 4)")
     ap.add_argument("--das_layers", type=int, nargs="*", default=[0, 1, 2, 3], help="DAS layers")
     ap.add_argument("--das_epochs", type=int, default=4)
+    ap.add_argument("--das_window", type=int, nargs="*", default=[1], help="DAS: number of positions swapped, ending at the swap step")
+    ap.add_argument("--das_coast", action="store_true",
+                    help="DAS: drop measurements after the swap and score multi-step extrapolation")
     ap.add_argument("--models", nargs="*", help="subset of zoo model names (default: all)")
     ap.add_argument("--layer", type=int, default=-1, help="layer for linear_probe / mlp_probe (default: last)")
     ap.add_argument("--device", default=None)
@@ -220,7 +223,8 @@ def main():
         rep = run_circuits(zoo, models=a.models)
     elif a.analysis == "das":
         from .das import run_das
-        rep = run_das(zoo, models=a.models, layers=tuple(a.das_layers), ks=tuple(a.das_k), epochs=a.das_epochs)
+        rep = run_das(zoo, models=a.models, layers=tuple(a.das_layers), ks=tuple(a.das_k), epochs=a.das_epochs,
+                      coast=a.das_coast, windows=tuple(a.das_window))
     elif a.analysis == "patching":
         rep = {}
         for nm in a.models or zoo.names:
