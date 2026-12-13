@@ -253,4 +253,40 @@ def main():
         opt.zero_grad(set_to_none=True); loss.backward()
         nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step(); sched.step()
-        if step % max(1, a.steps // 40)
+        if step % max(1, a.steps // 40) == 0 or step == a.steps - 1:
+            g = gap_to_kf(model, eval_set)
+            g.update(step=step, loss=float(loss), sec=round(time.time() - t0, 1))
+            log.append(g); print(json.dumps(g), flush=True)
+
+    # Out-of-distribution evals. Length is tested twice: long_T2x mixes longer context
+    # with larger coordinates (targets travel farther); long_T2x_inrange keeps only
+    # episodes whose positions stay inside the range seen in training, which separates
+    # length from scale (at the cost of favouring slower targets).
+    lim = (eval_set["y"].abs() / SCALE).amax(dim=(0, 1, 2)).item()
+    long = G(4 * a.n_eval, 2 * a.T, p_drop=a.p_drop)
+    inrange = (long["y"].abs() / SCALE).amax(dim=(1, 2)) <= lim
+    ood = {
+        "in_dist": gap_to_kf(model, eval_set, per_t=True),
+        "long_T2x": gap_to_kf(model, long, per_t=True),
+        "long_T2x_inrange": gap_to_kf(model, long, per_t=True, keep=inrange),
+        "drop_0.5": gap_to_kf(model, G(a.n_eval, a.T, p_drop=0.5), per_t=True),
+        "noise_2to5x": gap_to_kf(model, G(a.n_eval, a.T, p_drop=a.p_drop, r_range=(6.0, 15.0)),
+                                 per_t=True),
+    }
+    for k, v in ood.items():
+        print(k, json.dumps({kk: vv for kk, vv in v.items() if kk != "excess_pct_by_t"}))
+
+    torch.save({"state_dict": model.state_dict(), "config": vars(a)}, f"{a.out}/model.pt")
+    np.savez_compressed(f"{a.out}/eval_set.npz", **{k: v.cpu().numpy() for k, v in eval_set.items()})
+    model.eval()
+    with torch.no_grad():
+        _, resid = model(to_inputs(eval_set), return_resid=True)
+    np.savez_compressed(f"{a.out}/resid_eval.npz",
+                        **{f"L{i}": r.cpu().numpy().astype(np.float16) for i, r in enumerate(resid)})
+    with open(f"{a.out}/metrics.json", "w") as f:
+        json.dump({"config": vars(a), "train_log": log, "ood": ood}, f, indent=1)
+    print("saved to", a.out, flush=True)
+
+
+if __name__ == "__main__":
+    main()
