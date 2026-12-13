@@ -56,7 +56,7 @@ def _provider(acts, batch, seed):
         yield acts[idx]
 
 
-def train_sae(acts, arch="topk", expansion=8, k=16, l1=5.0, samples=16_000_000, batch=4096, seed=0):
+def train_sae(acts, arch="topk", expansion=4, k=32, l1=5.0, samples=16_000_000, batch=4096, seed=0):
     sl = _saelens()
     d_in = acts.shape[1]
     dev = str(acts.device)
