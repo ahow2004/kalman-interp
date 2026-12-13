@@ -155,12 +155,16 @@ def _score(preds, data):
 
 class Report(dict):
     def summary(self):
-        lines = [f"{self['method']} on {len(self['models'])} model(s), {self['n_test']} held-out episodes",
-                 f"{'model':<10} {'target':<13} {'R2':>7} {'untrained':>10} {'lift':>7}"]
+        from .cli import bar, bold, dim, accent
+        lines = [bold(f"{self['method']}") + dim(f"  ·  {len(self['models'])} model(s)  ·  "
+                                                 f"{self['n_test']} held-out episodes"), "",
+                 bold(f"{'model':<10}{'target':<14}{'R²':>7}  {'':<20}{'untrained':>10}{'lift':>8}")]
         for nm, r in self["models"].items():
-            for t, v in r["trained"].items():
+            for i, (t, v) in enumerate(r["trained"].items()):
                 u = r["untrained"].get(t, float("nan"))
-                lines.append(f"{nm:<10} {t:<13} {v:7.3f} {u:10.3f} {v - u:7.3f}")
+                lines.append(f"{nm if i == 0 else '':<10}{t:<14}{v:7.3f}  {accent(bar(v))}"
+                             f"{u:10.3f}{v - u:+8.3f}")
+        lines += ["", dim("R² against the exact Kalman filter; untrained = same probe on a random-init model")]
         return "\n".join(lines)
 
 
@@ -202,6 +206,9 @@ def main():
     ap.add_argument("--das_k", type=int, nargs="*", default=[4], help="DAS subspace sizes (default: 4)")
     ap.add_argument("--das_layers", type=int, nargs="*", default=[0, 1, 2, 3], help="DAS layers")
     ap.add_argument("--das_epochs", type=int, default=4)
+    ap.add_argument("--das_window", type=int, nargs="*", default=[1], help="DAS: number of positions swapped, ending at the swap step")
+    ap.add_argument("--das_coast", action="store_true",
+                    help="DAS: drop measurements after the swap and score multi-step extrapolation")
     ap.add_argument("--models", nargs="*", help="subset of zoo model names (default: all)")
     ap.add_argument("--layer", type=int, default=-1, help="layer for linear_probe / mlp_probe (default: last)")
     ap.add_argument("--device", default=None)
@@ -220,7 +227,8 @@ def main():
         rep = run_circuits(zoo, models=a.models)
     elif a.analysis == "das":
         from .das import run_das
-        rep = run_das(zoo, models=a.models, layers=tuple(a.das_layers), ks=tuple(a.das_k), epochs=a.das_epochs)
+        rep = run_das(zoo, models=a.models, layers=tuple(a.das_layers), ks=tuple(a.das_k), epochs=a.das_epochs,
+                      coast=a.das_coast, windows=tuple(a.das_window))
     elif a.analysis == "patching":
         rep = {}
         for nm in a.models or zoo.names:

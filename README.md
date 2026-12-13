@@ -1,4 +1,17 @@
-# kalman-interp
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="kalmanterp" src="assets/logo-light.svg" width="560">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/kalmanterp/"><img alt="PyPI" src="https://img.shields.io/pypi/v/kalmanterp"></a>
+  <a href="https://huggingface.co/ahow2004/kalmanterp-zoo"><img alt="Model zoo" src="https://img.shields.io/badge/%F0%9F%A4%97%20model%20zoo-kalmanterp--zoo-blue"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
+</p>
+
+<p align="center"><img alt="kalmanterp in the terminal" src="assets/demo.gif" width="760"></p>
 
 ## About
 
@@ -24,11 +37,15 @@ pip install torch --index-url https://download.pytorch.org/whl/cu128
 
 ## Quick Start
 
-Score the built-in linear probe on every model in the zoo:
+Everything runs through one command:
 
 ```bash
-kalmanterp-eval --method linear_probe
+kalmanterp                                # commands and version
+kalmanterp zoo                            # the model zoo and each model's gap to optimal
+kalmanterp eval --method linear_probe     # score a probe on every model in the zoo
 ```
+
+`kalmanterp-eval`, `kalmanterp-train` and `kalmanterp-analyze` still work as before. Set `NO_COLOR=1` for plain output.
 
 The zoo downloads from [ahow2004/kalmanterp-zoo](https://huggingface.co/ahow2004/kalmanterp-zoo) the first time. Each line of the report gives the probe's held-out R² against the Kalman ground truth, the same probe's R² on an untrained model of the same architecture, and the lift between the two.
 
@@ -51,7 +68,7 @@ print(report.summary())
 or from the command line:
 
 ```bash
-kalmanterp-eval --method my_method.py:MyMethod --out report.json
+kalmanterp eval --method my_method.py:MyMethod --out report.json
 ```
 
 Readout targets are `state_xh` (the Kalman state estimate), `log_cov_diag` (log of the covariance diagonal) and `gain_K` (the four Kalman gains). A method can report any subset. Gains are scored only on steps where a measurement arrived, and the first four steps of each episode are left out because the prior dominates there.
@@ -61,21 +78,34 @@ Readout targets are `state_xh` (the Kalman state estimate), `log_cov_diag` (log 
 Each analysis runs on every model in the zoo and on untrained controls:
 
 ```bash
-kalmanterp-eval --method mlp_probe          # nonlinear probe, early-stopped
-kalmanterp-eval --analysis patching         # per-head patching on a measurement gap
-kalmanterp-eval --analysis das              # distributed alignment search (pyvene)
-kalmanterp-eval --analysis sae              # TopK or L1 sparse autoencoders (SAELens)
-kalmanterp-eval --analysis circuits         # attribution patching and head-circuit faithfulness
-kalmanterp-eval --analysis steering         # difference-of-means velocity steering
+kalmanterp eval --method mlp_probe          # nonlinear probe, early-stopped
+kalmanterp eval --analysis patching         # per-head patching on a measurement gap
+kalmanterp eval --analysis das              # distributed alignment search (pyvene)
+kalmanterp eval --analysis das --das_coast --das_window 1 4 8   # multi-step scoring
+kalmanterp eval --analysis sae              # TopK or L1 sparse autoencoders (SAELens)
+kalmanterp eval --analysis circuits         # attribution patching and head-circuit faithfulness
+kalmanterp eval --analysis steering         # difference-of-means velocity steering
 ```
 
 What makes the scoring exact is that the Kalman state is a sufficient statistic. Patching or steering a model has a known right answer: the filter run on the counterfactual input, or the filter with its velocity estimate shifted by the steering amount. Each tool is scored against that answer instead of against the model's own behavior.
 
 - Head patching drops three measurements, patches each attention head from the corrupted run into the clean one, and compares each model's shift in prediction with the Bayes-optimal filter's shift.
-- DAS learns a low-rank subspace at one timestep and layer, swaps it between two episodes with the same noise levels, and scores how close the patched prediction comes to the filter run on the spliced measurements. Controls are an untrained rotation, the full residual swap and untrained models.
+- DAS learns a low-rank subspace at one timestep and layer, swaps it between two episodes with the same noise levels, and scores how close the patched prediction comes to the filter run on the spliced measurements. Controls are an untrained rotation, the full residual swap and untrained models. Coast mode (`--das_coast`) removes the measurements after the swap, so the filter's answer depends on position and velocity separately, and `--das_window` swaps the subspace over several recent positions.
 - SAEs report reconstruction R², L0 and dead features first, then how well single features and the best eight features recover each Kalman variable.
 - Circuits rank heads by attribution patching and by exact patching, then keep the top k heads, mean-ablate the rest and score whether the gap response survives.
 - Steering adds a velocity direction to the residual stream and checks the size and shape of the response against the filter's exact response to the same velocity shift, with a random-direction control.
+
+## Results So Far
+
+Every model and tool score is in the release notes and in `kalmanterp eval` output. The main findings, all on the six-model zoo:
+
+- Probes read the state estimate almost perfectly (R² 0.96–0.99) and recover about half of the covariance and gain (0.34–0.64). An early-stopped MLP probe adds only a few points over a linear one.
+- DAS scored on the next prediction looks strong at every layer, including layer 0, where the model has not computed a state yet. The score levels off at a 2-dimensional subspace, the size of the prediction, while the Kalman state has 4 dimensions.
+- Coast mode separates the two. At the last layer DAS reproduces the next prediction exactly (fidelity 0.99–1.00) while its extrapolated velocity is worse than no intervention (velocity fidelity −20 to −27, all six models). Swapping the full residual stream does the same. Across every layer and windows of up to 8 positions, velocity fidelity never passes 0.53 (one NoPE seed at layer 0 with an 8-position window) and is negative for every RoPE configuration. The models do not hold velocity at the latest position; they work it out from earlier positions.
+- SAE features track position and velocity well, and features in untrained models of the same architecture score nearly as well on velocity.
+- Steering along the velocity direction moves predictions 1.5–1.9 times too far with the wrong shape, and no small set of heads reproduces the response to a measurement gap.
+
+Limits: one task, small models (4 layers, width 128), three seeds per architecture, and no error bars yet. [ROADMAP.md](ROADMAP.md) lists what comes next.
 
 ## The Model Zoo
 
