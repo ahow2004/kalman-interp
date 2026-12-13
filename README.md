@@ -8,6 +8,7 @@
 <p align="center">
   <a href="https://pypi.org/project/kalmanterp/"><img alt="PyPI" src="https://img.shields.io/pypi/v/kalmanterp"></a>
   <a href="https://huggingface.co/ahow2004/kalmanterp-zoo"><img alt="Model zoo" src="https://img.shields.io/badge/%F0%9F%A4%97%20model%20zoo-kalmanterp--zoo-blue"></a>
+  <a href="https://github.com/ahow2004/kalman-interp/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/ahow2004/kalman-interp/actions/workflows/tests.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
 </p>
 
@@ -15,11 +16,11 @@
 
 ## About
 
-kalman-interp is a ground-truth benchmark for interpretability tools. It trains small transformers to track a moving target from noisy measurements, a problem where the Kalman filter gives the exact Bayes-optimal answer. At every timestep you know the true state estimate, its covariance and the Kalman gain, so you can check whether a probe, a patching result or a feature dictionary finds what is actually there.
+kalmanterp is a ground-truth benchmark for interpretability tools. It trains small transformers to track a moving target from noisy measurements, a problem where the Kalman filter gives the exact Bayes-optimal answer. At every timestep you know the true state estimate, its covariance and the Kalman gain, so you can check whether a probe, a patching result or a feature dictionary finds what is actually there.
 
-The task is built so the answer key can't be faked. Measurements drop out at random, and measurement and process noise are drawn fresh for every episode. The filter's covariance and gain therefore depend on the data, and a probe can't score well just by reading the timestep. The model gets no noise parameters and has to infer them in context.
+Measurements drop out at random, and measurement and process noise are drawn fresh for every episode. The filter's covariance and gain therefore depend on the data, so a probe has to read them from the model rather than from the timestep. The model gets no noise parameters and infers them in context.
 
-Status: research code. Training, ground truth, a trained model zoo, and scoring of linear and MLP probes, head patching, distributed alignment search (DAS), sparse autoencoders, attribution patching circuits and steering vectors against the answer key are in place. Planned work is in [ROADMAP.md](ROADMAP.md).
+The package includes training with full ground truth, a trained model zoo on Hugging Face, and scoring for linear and MLP probes, head patching, distributed alignment search (DAS), sparse autoencoders, attribution-patching circuits and steering vectors. Planned work is in [ROADMAP.md](ROADMAP.md).
 
 ## Installation
 
@@ -45,7 +46,7 @@ kalmanterp zoo                            # the model zoo and each model's gap t
 kalmanterp eval --method linear_probe     # score a probe on every model in the zoo
 ```
 
-`kalmanterp-eval`, `kalmanterp-train` and `kalmanterp-analyze` still work as before. Set `NO_COLOR=1` for plain output.
+Each subcommand is also installed on its own as `kalmanterp-eval`, `kalmanterp-train` and `kalmanterp-analyze`. Set `NO_COLOR=1` for plain output.
 
 The zoo downloads from [ahow2004/kalmanterp-zoo](https://huggingface.co/ahow2004/kalmanterp-zoo) the first time. Each line of the report gives the probe's held-out R² against the Kalman ground truth, the same probe's R² on an untrained model of the same architecture, and the lift between the two.
 
@@ -97,11 +98,11 @@ What makes the scoring exact is that the Kalman state is a sufficient statistic.
 
 ## Results So Far
 
-Every model and tool score is in the release notes and in `kalmanterp eval` output. The main findings, all on the six-model zoo:
+`python scripts/run_tools.py` reproduces every number here. All results are on the six-model zoo.
 
 - Probes read the state estimate almost perfectly (R² 0.96–0.99) and recover about half of the covariance and gain (0.34–0.64). An early-stopped MLP probe adds only a few points over a linear one.
 - DAS scored on the next prediction looks strong at every layer, including layer 0, where the model has not computed a state yet. The score levels off at a 2-dimensional subspace, the size of the prediction, while the Kalman state has 4 dimensions.
-- Coast mode separates the two. At the last layer DAS reproduces the next prediction exactly (fidelity 0.99–1.00) while its extrapolated velocity is worse than no intervention (velocity fidelity −20 to −27, all six models). Swapping the full residual stream does the same. Across every layer and windows of up to 8 positions, velocity fidelity never passes 0.53 (one NoPE seed at layer 0 with an 8-position window) and is negative for every RoPE configuration. The models do not hold velocity at the latest position; they work it out from earlier positions.
+- Coast mode separates the two. At the last layer DAS reproduces the next prediction exactly (fidelity 0.99–1.00) while its extrapolated velocity is worse than no intervention (velocity fidelity −20 to −27, all six models). Swapping the full residual stream does the same. Across every layer and windows of up to 8 positions, velocity fidelity never passes 0.53 (one NoPE seed at layer 0 with an 8-position window) and is negative for every RoPE configuration. The models work velocity out from earlier positions instead of carrying it at the latest one.
 - SAE features track position and velocity well, and features in untrained models of the same architecture score nearly as well on velocity.
 - Steering along the velocity direction moves predictions 1.5–1.9 times too far with the wrong shape, and no small set of heads reproduces the response to a measurement gap.
 
@@ -122,11 +123,11 @@ The best fixed-window linear filter is 34% above optimal in distribution. Model 
 ## Train Your Own
 
 ```bash
-kalmanterp-train --pos none --seed 0 --lr 1e-3 --steps 40000 --out runs/nope_s0
-kalmanterp-analyze --runs runs/nope_s0 --out analysis
+kalmanterp train --pos none --seed 0 --out runs/nope_s0
+kalmanterp analyze --runs runs/nope_s0 --out analysis
 ```
 
-`kalmanterp-train` writes the weights, the run's eval set with full ground truth, residual-stream activations at every layer, and training and out-of-distribution metrics scored against both the oracle Kalman filter and the Bayes-optimal filter bank. `kalmanterp-analyze` runs probes with controls, fixed-window linear baselines and head patching across a set of runs on one shared eval set, and saves the figures. `sweep.sh` and `checks.sh` hold the multi-run settings used to build the zoo.
+The training defaults match the zoo (40,000 steps, learning rate 1e-3). `kalmanterp train` writes the weights, the run's eval set with full ground truth, residual-stream activations at every layer, and training and out-of-distribution metrics scored against both the oracle Kalman filter and the Bayes-optimal filter bank. `kalmanterp analyze` runs probes with controls, fixed-window linear baselines and head patching across a set of runs on one shared eval set, and saves the figures. `bash scripts/train_zoo.sh` rebuilds the whole zoo: six runs, the shared analysis and a zoo folder you can pass to `kalmanterp eval --zoo zoo`.
 
 ## The Task
 
@@ -147,9 +148,13 @@ kalmanterp-analyze --runs runs/nope_s0 --out analysis
 - Makelov, Lange and Nanda, Is This the Subspace You Are Looking For? An Interpretability Illusion for Subspace Activation Patching, ICLR 2024 (arXiv 2311.17030)
 - Kazemnejad, Padhi, Natesan Ramamurthy, Das and Reddy, The Impact of Positional Encoding on Length Generalization in Transformers, NeurIPS 2023 (arXiv 2305.19466)
 
+## Citation
+
+If you use kalmanterp, please cite it with the metadata in [CITATION.cff](CITATION.cff) (GitHub's "Cite this repository" button gives BibTeX).
+
 ## Author
 
-Austin Howard. Questions and issues are welcome on this repo.
+Austin Howard ([@ahow2004](https://github.com/ahow2004)). Questions and issues are welcome on this repo.
 
 ## License
 

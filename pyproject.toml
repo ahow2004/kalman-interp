@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kalmanterp"
 version = "0.3.1"
-description = "A Kalman-filter ground-truth benchmark for interpretability tools"
+description = "A ground-truth benchmark for interpretability tools: transformers trained to track a target, scored against the exact Kalman filter"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
@@ -13,6 +13,8 @@ authors = [{ name = "Austin Howard" }]
 dependencies = ["torch>=2.1", "numpy>=1.24"]
 keywords = ["interpretability", "mechanistic interpretability", "kalman filter", "transformers", "ai safety"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
@@ -26,6 +28,10 @@ all = ["huggingface_hub>=0.20", "matplotlib>=3.7", "pyvene>=0.1.8", "sae-lens>=6
 
 [project.urls]
 Homepage = "https://github.com/ahow2004/kalman-interp"
+Repository = "https://github.com/ahow2004/kalman-interp"
+Issues = "https://github.com/ahow2004/kalman-interp/issues"
+Changelog = "https://github.com/ahow2004/kalman-interp/blob/main/CHANGELOG.md"
+"Model zoo" = "https://huggingface.co/ahow2004/kalmanterp-zoo"
 
 [project.scripts]
 kalmanterp = "kalmanterp.cli:main"

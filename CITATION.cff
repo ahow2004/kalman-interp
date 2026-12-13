@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use kalmanterp, please cite it as below."
+title: "kalmanterp: a Kalman-filter ground-truth benchmark for interpretability tools"
+type: software
+authors:
+  - family-names: Howard
+    given-names: Austin
+version: 0.3.1
+date-released: 2026-12-13
+license: MIT
+repository-code: "https://github.com/ahow2004/kalman-interp"
+url: "https://pypi.org/project/kalmanterp/"
+keywords:
+  - interpretability
+  - mechanistic interpretability
+  - kalman filter
+  - transformers
+  - ai safety

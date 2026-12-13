@@ -40,4 +40,4 @@ Train models with planted covert behaviors whose location and size are known exa
 
 - Multi-seed error bars on every tool score.
 - A public leaderboard of tool scores.
-- Hugging Face model cards per model, and a `kalmanterp-eval --all` command that runs every scored tool.
+- Hugging Face model cards per model, and a `kalmanterp eval --all` command that runs every scored tool.
