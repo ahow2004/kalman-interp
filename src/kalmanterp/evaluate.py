@@ -25,6 +25,7 @@ Command line:
     kalmanterp-eval --method linear_probe
     kalmanterp-eval --method my_file.py:MyMethod --models nope_s0 rope_s0 --out report.json
     kalmanterp-eval --analysis patching
+    kalmanterp-eval --analysis das --models nope_s0 --das_k 2 4 8
 """
 import argparse, importlib.util, json, sys
 import numpy as np
@@ -75,7 +76,52 @@ class LinearProbe(Method):
         return {name: h @ W for name, W in self.W.items()}
 
 
-BUILTIN = {"linear_probe": LinearProbe}
+class MLPProbe(LinearProbe):
+    """Two-layer MLP probe on the residual stream at one layer (default: last). Tests whether
+    information a linear probe misses is present in nonlinear form."""
+    name = "mlp_probe"
+
+    def __init__(self, layer=-1, hidden=256, epochs=60, lr=3e-3, batch=4096, seed=0):
+        self.layer, self.hidden, self.epochs, self.lr, self.batch, self.seed = layer, hidden, epochs, lr, batch, seed
+
+    def fit(self, model, data):
+        h = self._feats(model, data)
+        flat = h.reshape(-1, h.shape[-1])
+        self.mu, self.sd = flat.mean(0), flat.std(0) + 1e-6
+        self.nets, self.ystats = {}, {}
+        g = torch.Generator().manual_seed(self.seed)
+        for name, (Y, valid) in targets(data).items():
+            valid = valid.clone(); valid[:, :SKIP_T] = False
+            X = (h[valid] - self.mu) / self.sd
+            y = Y[valid].float()
+            ym, ys = y.mean(0), y.std(0) + 1e-6
+            y = (y - ym) / ys
+            torch.manual_seed(self.seed)
+            net = torch.nn.Sequential(torch.nn.Linear(X.shape[1], self.hidden), torch.nn.GELU(),
+                                      torch.nn.Linear(self.hidden, self.hidden), torch.nn.GELU(),
+                                      torch.nn.Linear(self.hidden, y.shape[1])).to(X.device)
+            opt = torch.optim.Adam(net.parameters(), lr=self.lr, weight_decay=1e-4)
+            sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, self.epochs)
+            for _ in range(self.epochs):
+                perm = torch.randperm(len(X), generator=g).to(X.device)
+                for i in range(0, len(X), self.batch):
+                    j = perm[i:i + self.batch]
+                    loss = ((net(X[j]) - y[j]) ** 2).mean()
+                    opt.zero_grad(); loss.backward(); opt.step()
+                sched.step()
+            self.nets[name], self.ystats[name] = net.eval(), (ym, ys)
+
+    def readout(self, model, data):
+        h = (self._feats(model, data) - self.mu) / self.sd
+        out = {}
+        with torch.no_grad():
+            for name, net in self.nets.items():
+                ym, ys = self.ystats[name]
+                out[name] = net(h) * ys + ym
+        return out
+
+
+BUILTIN = {"linear_probe": LinearProbe, "mlp_probe": MLPProbe}
 
 
 def _subset(data, idx):
@@ -125,7 +171,7 @@ def evaluate(method, zoo, models=None, seed=0):
 
 def _load_method(spec, layer):
     if spec in BUILTIN:
-        return BUILTIN[spec](layer=layer) if spec == "linear_probe" else BUILTIN[spec]()
+        return BUILTIN[spec](layer=layer)
     path, _, cls = spec.partition(":")
     s = importlib.util.spec_from_file_location("user_method", path)
     mod = importlib.util.module_from_spec(s); s.loader.exec_module(mod)
@@ -136,15 +182,21 @@ def main():
     ap = argparse.ArgumentParser(description="Score an interpretability method against the Kalman answer key")
     ap.add_argument("--zoo", default=DEFAULT_REPO, help="Hugging Face repo id or local zoo folder")
     ap.add_argument("--method", default="linear_probe", help="built-in name or path/to/file.py:ClassName")
-    ap.add_argument("--analysis", choices=["patching"], help="run a built-in causal analysis instead")
+    ap.add_argument("--analysis", choices=["patching", "das"], help="run a built-in causal analysis instead")
+    ap.add_argument("--das_k", type=int, nargs="*", default=[4], help="DAS subspace sizes (default: 4)")
+    ap.add_argument("--das_layers", type=int, nargs="*", default=[0, 1, 2, 3], help="DAS layers")
+    ap.add_argument("--das_epochs", type=int, default=4)
     ap.add_argument("--models", nargs="*", help="subset of zoo model names (default: all)")
-    ap.add_argument("--layer", type=int, default=-1, help="layer for linear_probe (default: last)")
+    ap.add_argument("--layer", type=int, default=-1, help="layer for linear_probe / mlp_probe (default: last)")
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="write the full report as JSON")
     a = ap.parse_args()
 
     zoo = load_zoo(a.zoo, device=a.device)
-    if a.analysis == "patching":
+    if a.analysis == "das":
+        from .das import run_das
+        rep = run_das(zoo, models=a.models, layers=tuple(a.das_layers), ks=tuple(a.das_k), epochs=a.das_epochs)
+    elif a.analysis == "patching":
         rep = {}
         for nm in a.models or zoo.names:
             heat, gt = patching(zoo.load(nm), zoo.eval_set)

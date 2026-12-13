@@ -42,11 +42,14 @@ def cv_mats(device, dt=1.0):
 
 
 @torch.no_grad()
-def generate(n, T, gen, device, p_drop=0.2, r_range=(0.3, 3.0), q_range=(0.01, 0.2)):
+def generate(n, T, gen, device, p_drop=0.2, r_range=(0.3, 3.0), q_range=(0.01, 0.2),
+             q=None, r=None, mask=None):
     """Simulate n episodes and run the exact Kalman filter alongside.
 
     The true initial state is drawn from the prior the filter uses, and the filter
     knows each episode's q and r, so its estimates are the exact posterior.
+    q, r (n,) and mask (n, T) can be given to fix them, e.g. to build counterfactual
+    pairs that share noise levels and dropout pattern.
     """
     f64 = dict(dtype=torch.float64, device=device)
     rand = lambda *s: torch.rand(*s, generator=gen, **f64)
@@ -55,7 +58,10 @@ def generate(n, T, gen, device, p_drop=0.2, r_range=(0.3, 3.0), q_range=(0.01, 0
 
     F, Q1, H = cv_mats(device)
     I4 = torch.eye(4, **f64)
-    q, r = loguni(*q_range), loguni(*r_range)
+    q_s, r_s = loguni(*q_range), loguni(*r_range)
+    q = q_s if q is None else q.to(**f64)
+    r = r_s if r is None else r.to(**f64)
+    m_fix = None if mask is None else mask.to(device).bool()
     Q = q[:, None, None] * Q1
     Lq = torch.linalg.cholesky(Q + 1e-12 * I4)
     R = (r**2)[:, None, None] * torch.eye(2, **f64)
@@ -72,7 +78,7 @@ def generate(n, T, gen, device, p_drop=0.2, r_range=(0.3, 3.0), q_range=(0.01, 0
             xh = xh @ F.T
             P = F @ P @ F.T + Q
         y = x @ H.T + randn(n, 2) * r[:, None]
-        m = rand(n) >= p_drop
+        m = (rand(n) >= p_drop) if m_fix is None else m_fix[:, t]   # same draw order as v0.1
 
         S = H @ P @ H.T + R
         K_full = P @ H.T @ torch.linalg.inv(S)            # gain if this step is observed
@@ -87,6 +93,34 @@ def generate(n, T, gen, device, p_drop=0.2, r_range=(0.3, 3.0), q_range=(0.01, 0
     d = {k: torch.stack(v, 1).float() for k, v in out.items()}
     d["q"], d["r"] = q.float(), r.float()
     return d
+
+
+@torch.no_grad()
+def kf_predict(y, mask, q, r):
+    """Exact Kalman filter next-measurement predictions for given measurements, dropout
+    mask and per-episode q, r (the oracle). y (n,T,2), mask (n,T), q and r (n,).
+    Returns (n, T, 2) predictions of y_{t+1} made at each t."""
+    dev = y.device
+    f64 = dict(dtype=torch.float64, device=dev)
+    n, T, _ = y.shape
+    F, Q1, H = cv_mats(dev)
+    Q = q.to(**f64)[:, None, None] * Q1
+    R = (r.to(**f64) ** 2)[:, None, None] * torch.eye(2, **f64)
+    I4 = torch.eye(4, **f64)
+    xh = torch.zeros(n, 4, **f64)
+    P = torch.diag(torch.tensor(P0_DIAG, **f64)).expand(n, 4, 4).clone()
+    yd, m = y.to(**f64), mask.to(dev).bool()
+    out = []
+    for t in range(T):
+        if t > 0:
+            xh = xh @ F.T
+            P = F @ P @ F.T + Q
+        S = H @ P @ H.T + R
+        K = P @ H.T @ torch.linalg.inv(S) * m[:, t, None, None]
+        xh = xh + torch.einsum("nij,nj->ni", K, yd[:, t] - xh @ H.T)
+        P = (I4 - K @ H) @ P
+        out.append(xh @ F.T @ H.T)
+    return torch.stack(out, 1).float()
 
 
 @torch.no_grad()
