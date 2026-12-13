@@ -6,7 +6,7 @@ kalman-interp is a ground-truth benchmark for interpretability tools. It trains 
 
 The task is built so the answer key can't be faked. Measurements drop out at random, and measurement and process noise are drawn fresh for every episode. The filter's covariance and gain therefore depend on the data, and a probe can't score well just by reading the timestep. The model gets no noise parameters and has to infer them in context.
 
-Status: early research code. Training, ground truth, a trained model zoo, and evaluation of probes and head patching against the answer key are in place. SAE and DAS scoring come next.
+Status: research code. Training, ground truth, a trained model zoo, and scoring of linear and MLP probes, head patching, distributed alignment search (DAS), sparse autoencoders, attribution patching circuits and steering vectors against the answer key are in place. Planned work is in [ROADMAP.md](ROADMAP.md).
 
 ## Installation
 
@@ -14,7 +14,7 @@ Status: early research code. Training, ground truth, a trained model zoo, and ev
 pip install "kalmanterp[all]"
 ```
 
-`kalmanterp[zoo]` adds the Hugging Face download for the model zoo and `kalmanterp[plots]` adds matplotlib. Plain `pip install kalmanterp` gives training and evaluation only.
+`kalmanterp[zoo]` adds the Hugging Face download for the model zoo, `kalmanterp[plots]` adds matplotlib, `kalmanterp[das]` adds pyvene and `kalmanterp[sae]` adds SAELens. Plain `pip install kalmanterp` gives training and evaluation only.
 
 Match the PyTorch build to your GPU driver. On a CUDA 12.8 driver, for example:
 
@@ -56,13 +56,26 @@ kalmanterp-eval --method my_method.py:MyMethod --out report.json
 
 Readout targets are `state_xh` (the Kalman state estimate), `log_cov_diag` (log of the covariance diagonal) and `gain_K` (the four Kalman gains). A method can report any subset. Gains are scored only on steps where a measurement arrived, and the first four steps of each episode are left out because the prior dominates there.
 
-Run the head-patching analysis on the zoo:
+## Scored Tools
+
+Each analysis runs on every model in the zoo and on untrained controls:
 
 ```bash
-kalmanterp-eval --analysis patching
+kalmanterp-eval --method mlp_probe          # nonlinear probe, early-stopped
+kalmanterp-eval --analysis patching         # per-head patching on a measurement gap
+kalmanterp-eval --analysis das              # distributed alignment search (pyvene)
+kalmanterp-eval --analysis sae              # TopK or L1 sparse autoencoders (SAELens)
+kalmanterp-eval --analysis circuits         # attribution patching and head-circuit faithfulness
+kalmanterp-eval --analysis steering         # difference-of-means velocity steering
 ```
 
-This drops three measurements, patches each attention head from the corrupted run into the clean one, and compares each model's shift in prediction with the Bayes-optimal filter's shift.
+What makes the scoring exact is that the Kalman state is a sufficient statistic. Patching or steering a model has a known right answer: the filter run on the counterfactual input, or the filter with its velocity estimate shifted by the steering amount. Each tool is scored against that answer instead of against the model's own behavior.
+
+- Head patching drops three measurements, patches each attention head from the corrupted run into the clean one, and compares each model's shift in prediction with the Bayes-optimal filter's shift.
+- DAS learns a low-rank subspace at one timestep and layer, swaps it between two episodes with the same noise levels, and scores how close the patched prediction comes to the filter run on the spliced measurements. Controls are an untrained rotation, the full residual swap and untrained models.
+- SAEs report reconstruction R², L0 and dead features first, then how well single features and the best eight features recover each Kalman variable.
+- Circuits rank heads by attribution patching and by exact patching, then keep the top k heads, mean-ablate the rest and score whether the gap response survives.
+- Steering adds a velocity direction to the residual stream and checks the size and shape of the response against the filter's exact response to the same velocity shift, with a random-direction control.
 
 ## The Model Zoo
 
@@ -100,6 +113,8 @@ kalmanterp-analyze --runs runs/nope_s0 --out analysis
 - Shai et al., Transformers Represent Belief State Geometry in Their Residual Stream, 2024
 - HMM belief-state benchmark for transformer state-dynamics interpretability, 2026 (arXiv 2605.20824)
 - Gupta, Arcuschin, Kwa and Garriga-Alonso, InterpBench, 2024 (arXiv 2407.14494)
+- Geiger, Wu, Potts, Icard and Goodman, Finding Alignments Between Interpretable Causal Variables and Distributed Neural Representations, 2024 (arXiv 2303.02536)
+- Makelov, Lange and Nanda, Is This the Subspace You Are Looking For? An Interpretability Illusion for Subspace Activation Patching, ICLR 2024 (arXiv 2311.17030)
 - Kazemnejad, Padhi, Natesan Ramamurthy, Das and Reddy, The Impact of Positional Encoding on Length Generalization in Transformers, NeurIPS 2023 (arXiv 2305.19466)
 
 ## Author
