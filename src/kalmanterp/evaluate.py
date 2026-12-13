@@ -26,6 +26,7 @@ Command line:
     kalmanterp-eval --method my_file.py:MyMethod --models nope_s0 rope_s0 --out report.json
     kalmanterp-eval --analysis patching
     kalmanterp-eval --analysis das --models nope_s0 --das_k 2 4 8
+    kalmanterp-eval --analysis sae | steering | circuits
 """
 import argparse, importlib.util, json, sys
 import numpy as np
@@ -182,7 +183,10 @@ def main():
     ap = argparse.ArgumentParser(description="Score an interpretability method against the Kalman answer key")
     ap.add_argument("--zoo", default=DEFAULT_REPO, help="Hugging Face repo id or local zoo folder")
     ap.add_argument("--method", default="linear_probe", help="built-in name or path/to/file.py:ClassName")
-    ap.add_argument("--analysis", choices=["patching", "das"], help="run a built-in causal analysis instead")
+    ap.add_argument("--analysis", choices=["patching", "das", "sae", "steering", "circuits"],
+                    help="run a built-in analysis instead of a readout method")
+    ap.add_argument("--sae_arch", choices=["topk", "standard"], default="topk")
+    ap.add_argument("--sae_layers", type=int, nargs="*", default=[3])
     ap.add_argument("--das_k", type=int, nargs="*", default=[4], help="DAS subspace sizes (default: 4)")
     ap.add_argument("--das_layers", type=int, nargs="*", default=[0, 1, 2, 3], help="DAS layers")
     ap.add_argument("--das_epochs", type=int, default=4)
@@ -193,7 +197,16 @@ def main():
     a = ap.parse_args()
 
     zoo = load_zoo(a.zoo, device=a.device)
-    if a.analysis == "das":
+    if a.analysis == "sae":
+        from .sae import run_sae
+        rep = run_sae(zoo, models=a.models, layers=tuple(a.sae_layers), arch=a.sae_arch)
+    elif a.analysis == "steering":
+        from .steering import run_steering
+        rep = run_steering(zoo, models=a.models)
+    elif a.analysis == "circuits":
+        from .circuits import run_circuits
+        rep = run_circuits(zoo, models=a.models)
+    elif a.analysis == "das":
         from .das import run_das
         rep = run_das(zoo, models=a.models, layers=tuple(a.das_layers), ks=tuple(a.das_k), epochs=a.das_epochs)
     elif a.analysis == "patching":
@@ -210,7 +223,7 @@ def main():
         print(rep.summary())
     if a.out:
         with open(a.out, "w") as f:
-            json.dump(rep, f, indent=1)
+            json.dump(rep, f, indent=1, default=str)
 
 
 if __name__ == "__main__":
