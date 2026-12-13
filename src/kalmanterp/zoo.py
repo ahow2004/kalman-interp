@@ -67,7 +67,7 @@ def load_zoo(source=DEFAULT_REPO, device=None, revision=None):
     try:
         from huggingface_hub import snapshot_download
     except ImportError as e:
-        raise ImportError("Downloading the zoo needs huggingface_hub: pip install 'kalmanterp[zoo]'") from e
+        raise ImportError("Downloading the zoo needs huggingface_hub: pip install huggingface_hub") from e
     root = snapshot_download(repo_id=source, repo_type="model", revision=revision)
     return Zoo(root, device)
 

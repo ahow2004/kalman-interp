@@ -87,6 +87,16 @@ def zoo_table(zoo):
 
 
 def main(argv=None):
+    try:
+        _main(argv)
+    except ImportError as e:            # a missing optional extra: show the fix, not a traceback
+        print(paint(f"kalmanterp: {e}", "33", color_on(sys.stderr)), file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+def _main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     cmd = argv.pop(0) if argv else ""
     if cmd in ("", "-h", "--help", "help"):
@@ -109,7 +119,7 @@ def main(argv=None):
                "analyze": ("analysis", "kalmanterp-analyze")}
     if cmd not in targets:
         print(f"unknown command: {cmd}\n", file=sys.stderr)
-        main([])
+        _main([])
         sys.exit(2)
     import importlib
     mod, prog = targets[cmd]

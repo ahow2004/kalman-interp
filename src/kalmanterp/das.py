@@ -37,7 +37,7 @@ def _pyvene():
     try:
         import pyvene as pv
     except ImportError as e:
-        raise ImportError("DAS needs pyvene: pip install 'kalmanterp[das]'") from e
+        raise ImportError("DAS needs pyvene: pip install \"kalmanterp[das]\"") from e
     return pv
 
 

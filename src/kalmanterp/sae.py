@@ -33,7 +33,7 @@ def _saelens():
     try:
         import sae_lens as sl
     except ImportError as e:
-        raise ImportError("SAE scoring needs SAELens: pip install 'kalmanterp[sae]'") from e
+        raise ImportError("SAE scoring needs SAELens: pip install \"kalmanterp[sae]\"") from e
     return sl
 
 
