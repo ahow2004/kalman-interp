@@ -1,4 +1,17 @@
-# kalman-interp
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="kalmanterp" src="assets/logo-light.svg" width="560">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/kalmanterp/"><img alt="PyPI" src="https://img.shields.io/pypi/v/kalmanterp"></a>
+  <a href="https://huggingface.co/ahow2004/kalmanterp-zoo"><img alt="Model zoo" src="https://img.shields.io/badge/%F0%9F%A4%97%20model%20zoo-kalmanterp--zoo-blue"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
+</p>
+
+<p align="center"><img alt="kalmanterp in the terminal" src="assets/demo.gif" width="760"></p>
 
 ## About
 
@@ -24,11 +37,15 @@ pip install torch --index-url https://download.pytorch.org/whl/cu128
 
 ## Quick Start
 
-Score the built-in linear probe on every model in the zoo:
+Everything runs through one command:
 
 ```bash
-kalmanterp-eval --method linear_probe
+kalmanterp                                # commands and version
+kalmanterp zoo                            # the model zoo and each model's gap to optimal
+kalmanterp eval --method linear_probe     # score a probe on every model in the zoo
 ```
+
+`kalmanterp-eval`, `kalmanterp-train` and `kalmanterp-analyze` still work as before. Set `NO_COLOR=1` for plain output.
 
 The zoo downloads from [ahow2004/kalmanterp-zoo](https://huggingface.co/ahow2004/kalmanterp-zoo) the first time. Each line of the report gives the probe's held-out R² against the Kalman ground truth, the same probe's R² on an untrained model of the same architecture, and the lift between the two.
 
@@ -51,7 +68,7 @@ print(report.summary())
 or from the command line:
 
 ```bash
-kalmanterp-eval --method my_method.py:MyMethod --out report.json
+kalmanterp eval --method my_method.py:MyMethod --out report.json
 ```
 
 Readout targets are `state_xh` (the Kalman state estimate), `log_cov_diag` (log of the covariance diagonal) and `gain_K` (the four Kalman gains). A method can report any subset. Gains are scored only on steps where a measurement arrived, and the first four steps of each episode are left out because the prior dominates there.
@@ -61,12 +78,13 @@ Readout targets are `state_xh` (the Kalman state estimate), `log_cov_diag` (log 
 Each analysis runs on every model in the zoo and on untrained controls:
 
 ```bash
-kalmanterp-eval --method mlp_probe          # nonlinear probe, early-stopped
-kalmanterp-eval --analysis patching         # per-head patching on a measurement gap
-kalmanterp-eval --analysis das              # distributed alignment search (pyvene)
-kalmanterp-eval --analysis sae              # TopK or L1 sparse autoencoders (SAELens)
-kalmanterp-eval --analysis circuits         # attribution patching and head-circuit faithfulness
-kalmanterp-eval --analysis steering         # difference-of-means velocity steering
+kalmanterp eval --method mlp_probe          # nonlinear probe, early-stopped
+kalmanterp eval --analysis patching         # per-head patching on a measurement gap
+kalmanterp eval --analysis das              # distributed alignment search (pyvene)
+kalmanterp eval --analysis das --das_coast --das_window 1 4 8   # multi-step scoring
+kalmanterp eval --analysis sae              # TopK or L1 sparse autoencoders (SAELens)
+kalmanterp eval --analysis circuits         # attribution patching and head-circuit faithfulness
+kalmanterp eval --analysis steering         # difference-of-means velocity steering
 ```
 
 What makes the scoring exact is that the Kalman state is a sufficient statistic. Patching or steering a model has a known right answer: the filter run on the counterfactual input, or the filter with its velocity estimate shifted by the steering amount. Each tool is scored against that answer instead of against the model's own behavior.
