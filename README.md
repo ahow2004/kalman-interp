@@ -28,7 +28,7 @@ The package includes training with full ground truth, a trained model zoo on Hug
 pip install "kalmanterp[all]"
 ```
 
-`kalmanterp[zoo]` adds the Hugging Face download for the model zoo, `kalmanterp[plots]` adds matplotlib, `kalmanterp[das]` adds pyvene and `kalmanterp[sae]` adds SAELens. Plain `pip install kalmanterp` gives training and evaluation only.
+Plain `pip install kalmanterp` covers training, the model zoo and probe scoring. The `[all]` extra adds the libraries behind the other tools: pyvene for DAS, SAELens for sparse autoencoders and matplotlib for figures. Each is also available on its own as `kalmanterp[das]`, `kalmanterp[sae]` or `kalmanterp[plots]`.
 
 Match the PyTorch build to your GPU driver. On a CUDA 12.8 driver, for example:
 

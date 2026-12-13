@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: Howard
     given-names: Austin
-version: 0.3.1
+version: 0.3.2
 date-released: 2026-12-13
 license: MIT
 repository-code: "https://github.com/ahow2004/kalman-interp"

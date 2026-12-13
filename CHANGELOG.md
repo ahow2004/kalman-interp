@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 (2026-12-13)
+
+- `pip install kalmanterp` now includes the Hugging Face client, so `kalmanterp zoo` and `kalmanterp eval` work without extras.
+- A missing optional library now prints a one-line install hint instead of a traceback, and the hints use quoting that works in the Windows command prompt.
+
 ## 0.3.1 (2026-12-13)
 
 - Coast-mode DAS scoring (`--das_coast`): measurements are removed after the swap, so the counterfactual depends on position and velocity separately. Also reports fidelity for the swap step, the coasting steps and the implied velocity.
