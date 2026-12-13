@@ -155,12 +155,16 @@ def _score(preds, data):
 
 class Report(dict):
     def summary(self):
-        lines = [f"{self['method']} on {len(self['models'])} model(s), {self['n_test']} held-out episodes",
-                 f"{'model':<10} {'target':<13} {'R2':>7} {'untrained':>10} {'lift':>7}"]
+        from .cli import bar, bold, dim, accent
+        lines = [bold(f"{self['method']}") + dim(f"  ·  {len(self['models'])} model(s)  ·  "
+                                                 f"{self['n_test']} held-out episodes"), "",
+                 bold(f"{'model':<10}{'target':<14}{'R²':>7}  {'':<20}{'untrained':>10}{'lift':>8}")]
         for nm, r in self["models"].items():
-            for t, v in r["trained"].items():
+            for i, (t, v) in enumerate(r["trained"].items()):
                 u = r["untrained"].get(t, float("nan"))
-                lines.append(f"{nm:<10} {t:<13} {v:7.3f} {u:10.3f} {v - u:7.3f}")
+                lines.append(f"{nm if i == 0 else '':<10}{t:<14}{v:7.3f}  {accent(bar(v))}"
+                             f"{u:10.3f}{v - u:+8.3f}")
+        lines += ["", dim("R² against the exact Kalman filter; untrained = same probe on a random-init model")]
         return "\n".join(lines)
 
 

@@ -7,4 +7,4 @@ from .zoo import Zoo, load_zoo, build_zoo
 from .evaluate import Method, LinearProbe, MLPProbe, evaluate, Report
 from .analysis import targets
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
