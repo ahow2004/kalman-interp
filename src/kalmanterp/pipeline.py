@@ -89,6 +89,56 @@ def generate(n, T, gen, device, p_drop=0.2, r_range=(0.3, 3.0), q_range=(0.01, 0
     return d
 
 
+@torch.no_grad()
+def bank_predict(d, nq=16, nr=16, q_range=(0.01, 0.2), r_range=(0.3, 3.0)):
+    """Bayes-optimal next-measurement prediction when q and r are unknown.
+
+    Static multiple-model filter (Magill): one Kalman filter per (q, r) grid point,
+    grid at the centres of equal log-width bins so the uniform grid prior matches the
+    log-uniform training prior. Each filter is weighted by the likelihood of the
+    measurements it has seen; the prediction is the posterior-weighted mean.
+    Returns predictions shaped like d["pred_next"]."""
+    y, m = d["y"].double(), d["mask"].bool()
+    n, T, _ = y.shape
+    dev = y.device
+    f64 = dict(dtype=torch.float64, device=dev)
+
+    def centres(lo, hi, k):
+        e = torch.linspace(math.log(lo), math.log(hi), k + 1, **f64)
+        return torch.exp((e[:-1] + e[1:]) / 2)
+
+    qs, rs = centres(*q_range, nq), centres(*r_range, nr)
+    qg, rg = qs.repeat_interleave(nr), rs.repeat(nq)          # (G,)
+    G = qg.numel()
+    F, Q1, H = cv_mats(dev)
+    Q = qg[:, None, None] * Q1                                  # (G,4,4)
+    R = (rg**2)[:, None, None] * torch.eye(2, **f64)            # (G,2,2)
+    I4 = torch.eye(4, **f64)
+    p0 = torch.tensor(P0_DIAG, **f64)
+
+    xh = torch.zeros(n, G, 4, **f64)
+    P = torch.diag(p0).expand(n, G, 4, 4).clone()
+    logw = torch.zeros(n, G, **f64)
+    preds = []
+    for t in range(T):
+        if t > 0:
+            xh = xh @ F.T
+            P = F @ P @ F.T + Q
+        S = H @ P @ H.T + R
+        Sinv = torch.linalg.inv(S)
+        innov = y[:, t, None, :] - xh @ H.T                     # (n,G,2)
+        mt = m[:, t].double()
+        ll = -0.5 * (torch.einsum("ngi,ngij,ngj->ng", innov, Sinv, innov)
+                     + torch.logdet(S) + 2 * math.log(2 * math.pi))
+        logw = logw + ll * mt[:, None]
+        K = P @ H.T @ Sinv * mt[:, None, None, None]
+        xh = xh + torch.einsum("ngij,ngj->ngi", K, innov)
+        P = (I4 - K @ H) @ P
+        w = torch.softmax(logw, -1)
+        preds.append(torch.einsum("ng,ngi->ni", w, xh @ F.T @ H.T))
+    return torch.stack(preds, 1).float()
+
+
 def to_inputs(d):
     return torch.cat([d["y"] / SCALE, d["mask"].unsqueeze(-1)], -1)   # (n,T,3)
 
@@ -194,7 +244,7 @@ def next_obs_loss(pred, d):
 
 
 @torch.no_grad()
-def gap_to_kf(model, d, per_t=False, keep=None):
+def gap_to_kf(model, d, per_t=False, keep=None, bank=None):
     """Model next-measurement error vs the oracle KF's, on observed next steps.
     excess_pct = 0 means the model matches the oracle filter. The oracle knows q and r;
     the model must infer them in context, so early timesteps carry an irreducible gap."""
@@ -209,11 +259,20 @@ def gap_to_kf(model, d, per_t=False, keep=None):
     res = dict(n_episodes=int(m.any(1).sum()),
                kf_mse=float(se_kf[m].mean()), model_mse=float(se_m[m].mean()))
     res["excess_pct"] = 100 * (res["model_mse"] / res["kf_mse"] - 1)
+    if bank is not None:   # Bayes-optimal without knowing q, r: the real floor for the model
+        se_b = ((bank[:, :-1] - y1) ** 2).sum(-1)
+        res["bank_mse"] = float(se_b[m].mean())
+        res["bank_excess_over_oracle_pct"] = 100 * (res["bank_mse"] / res["kf_mse"] - 1)
+        res["model_excess_over_bank_pct"] = 100 * (res["model_mse"] / res["bank_mse"] - 1)
     if per_t:
         mf = m.float()
         kf_t = (se_kf * mf).sum(0) / mf.sum(0).clamp(min=1)
         m_t = (se_m * mf).sum(0) / mf.sum(0).clamp(min=1)
         res["excess_pct_by_t"] = (100 * (m_t / kf_t - 1)).tolist()   # index t = predicting y_{t+1}
+        if bank is not None:
+            b_t = (se_b * mf).sum(0) / mf.sum(0).clamp(min=1)
+            res["model_excess_over_bank_pct_by_t"] = (100 * (m_t / b_t - 1)).tolist()
+            res["bank_excess_over_oracle_pct_by_t"] = (100 * (b_t / kf_t - 1)).tolist()
     return res
 
 
@@ -228,8 +287,11 @@ def main():
     ap.add_argument("--heads", type=int, default=4)
     ap.add_argument("--pos", choices=["none", "rope"], default="none")
     ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--clip", type=float, default=1.0, help="gradient-norm clip")
     ap.add_argument("--n_eval", type=int, default=512)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--gen_chunk", type=int, default=64,
+                    help="batches simulated per generator call (speed only; data stay fresh)")
     ap.add_argument("--out", default="run1")
     a = ap.parse_args()
 
@@ -247,15 +309,24 @@ def main():
 
     eval_set = G(a.n_eval, a.T, p_drop=a.p_drop)
     log, t0 = [], time.time()
+    gnorms, chunk = [], None
     for step in range(a.steps):
-        d = generate(a.batch, a.T, gen, device, p_drop=a.p_drop)
+        i = step % a.gen_chunk
+        if i == 0:   # simulate gen_chunk fresh batches at once; keep only what training needs
+            c = generate(a.batch * a.gen_chunk, a.T, gen, device, p_drop=a.p_drop)
+            chunk = {"y": c["y"], "mask": c["mask"]}
+            del c
+        d = {k: v[i * a.batch:(i + 1) * a.batch] for k, v in chunk.items()}
         loss = next_obs_loss(model(to_inputs(d)), d)
         opt.zero_grad(set_to_none=True); loss.backward()
-        nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        gnorms.append(float(nn.utils.clip_grad_norm_(model.parameters(), a.clip)))
         opt.step(); sched.step()
         if step % max(1, a.steps // 40) == 0 or step == a.steps - 1:
             g = gap_to_kf(model, eval_set)
-            g.update(step=step, loss=float(loss), sec=round(time.time() - t0, 1))
+            g.update(step=step, loss=float(loss.detach()), sec=round(time.time() - t0, 1),
+                     grad_norm_median=float(np.median(gnorms)),
+                     clipped_frac=float(np.mean(np.array(gnorms) > a.clip)))
+            gnorms = []
             log.append(g); print(json.dumps(g), flush=True)
 
     # Out-of-distribution evals. Length is tested twice: long_T2x mixes longer context
@@ -265,18 +336,21 @@ def main():
     lim = (eval_set["y"].abs() / SCALE).amax(dim=(0, 1, 2)).item()
     long = G(4 * a.n_eval, 2 * a.T, p_drop=a.p_drop)
     inrange = (long["y"].abs() / SCALE).amax(dim=(1, 2)) <= lim
+    drop = G(a.n_eval, a.T, p_drop=0.5)
+    b_eval, b_long, b_drop = bank_predict(eval_set), bank_predict(long), bank_predict(drop)
     ood = {
-        "in_dist": gap_to_kf(model, eval_set, per_t=True),
-        "long_T2x": gap_to_kf(model, long, per_t=True),
-        "long_T2x_inrange": gap_to_kf(model, long, per_t=True, keep=inrange),
-        "drop_0.5": gap_to_kf(model, G(a.n_eval, a.T, p_drop=0.5), per_t=True),
+        "in_dist": gap_to_kf(model, eval_set, per_t=True, bank=b_eval),
+        "long_T2x": gap_to_kf(model, long, per_t=True, bank=b_long),
+        "long_T2x_inrange": gap_to_kf(model, long, per_t=True, keep=inrange, bank=b_long),
+        "drop_0.5": gap_to_kf(model, drop, per_t=True, bank=b_drop),
         "noise_2to5x": gap_to_kf(model, G(a.n_eval, a.T, p_drop=a.p_drop, r_range=(6.0, 15.0)),
                                  per_t=True),
     }
     for k, v in ood.items():
-        print(k, json.dumps({kk: vv for kk, vv in v.items() if kk != "excess_pct_by_t"}))
+        print(k, json.dumps({kk: vv for kk, vv in v.items() if not kk.endswith("_by_t")}))
 
     torch.save({"state_dict": model.state_dict(), "config": vars(a)}, f"{a.out}/model.pt")
+    eval_set["bank_pred_next"] = b_eval
     np.savez_compressed(f"{a.out}/eval_set.npz", **{k: v.cpu().numpy() for k, v in eval_set.items()})
     model.eval()
     with torch.no_grad():

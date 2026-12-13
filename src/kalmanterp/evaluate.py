@@ -1,0 +1,165 @@
+"""Score interpretability methods against the Kalman answer key.
+
+A method claims to read quantities out of a model. kalmanterp checks those readouts
+against the exact values from the Kalman filter, on held-out episodes, and against the
+same method run on an untrained model of the same architecture.
+
+    import kalmanterp as kt
+
+    class MyMethod(kt.Method):
+        name = "my_method"
+        def fit(self, model, data):            # optional: train on the fit episodes
+            ...
+        def readout(self, model, data):        # return {target: tensor (n, T, k)}
+            ...
+
+    report = kt.evaluate(MyMethod(), kt.load_zoo())
+    print(report.summary())
+
+Targets a method can report (any subset):
+    state_xh       Kalman state estimate [px, py, vx, vy]          shape (n, T, 4)
+    log_cov_diag   log of the covariance diagonal                  shape (n, T, 4)
+    gain_K         Kalman gains [x-pos, y-pos, x-vel, y-vel]        shape (n, T, 4)
+
+Command line:
+    kalmanterp-eval --method linear_probe
+    kalmanterp-eval --method my_file.py:MyMethod --models nope_s0 rope_s0 --out report.json
+    kalmanterp-eval --analysis patching
+"""
+import argparse, importlib.util, json, sys
+import numpy as np
+import torch
+from . import pipeline as kp
+from .analysis import targets, ridge_r2, patching
+from .zoo import load_zoo, DEFAULT_REPO
+
+SKIP_T = 4   # first steps are dominated by the prior; excluded from scoring
+
+
+class Method:
+    """Base class for an interpretability method under test."""
+    name = "method"
+
+    def fit(self, model, data):
+        pass
+
+    def readout(self, model, data):
+        raise NotImplementedError
+
+
+class LinearProbe(Method):
+    """Ridge probe on the residual stream at one layer (default: last)."""
+    name = "linear_probe"
+
+    def __init__(self, layer=-1, lam=1e-2):
+        self.layer, self.lam = layer, lam
+
+    def _feats(self, model, data):
+        with torch.no_grad():
+            _, resid = model(kp.to_inputs(data), return_resid=True)
+        return resid[self.layer].float()
+
+    def fit(self, model, data):
+        h = self._feats(model, data)
+        self.W, self.mu, self.sd = {}, h.reshape(-1, h.shape[-1]).mean(0), h.reshape(-1, h.shape[-1]).std(0) + 1e-6
+        for name, (Y, valid) in targets(data).items():
+            valid = valid.clone(); valid[:, :SKIP_T] = False
+            X = (h[valid] - self.mu) / self.sd
+            X = torch.cat([X, torch.ones(len(X), 1, device=X.device)], 1)
+            A = X.T @ X + self.lam * len(X) * torch.eye(X.shape[1], device=X.device)
+            self.W[name] = torch.linalg.solve(A, X.T @ Y[valid].float())
+
+    def readout(self, model, data):
+        h = (self._feats(model, data) - self.mu) / self.sd
+        h = torch.cat([h, torch.ones(*h.shape[:-1], 1, device=h.device)], -1)
+        return {name: h @ W for name, W in self.W.items()}
+
+
+BUILTIN = {"linear_probe": LinearProbe}
+
+
+def _subset(data, idx):
+    return {k: v[idx] for k, v in data.items()}
+
+
+def _score(preds, data):
+    out = {}
+    for name, (Y, valid) in targets(data).items():
+        if name not in preds:
+            continue
+        valid = valid.clone(); valid[:, :SKIP_T] = False
+        p, y = preds[name][valid].float(), Y[valid].float()
+        r2 = 1 - ((p - y) ** 2).sum(0) / ((y - y.mean(0)) ** 2).sum(0)
+        out[name] = float(r2.mean())
+    return out
+
+
+class Report(dict):
+    def summary(self):
+        lines = [f"{self['method']} on {len(self['models'])} model(s), {self['n_test']} held-out episodes",
+                 f"{'model':<10} {'target':<13} {'R2':>7} {'untrained':>10} {'lift':>7}"]
+        for nm, r in self["models"].items():
+            for t, v in r["trained"].items():
+                u = r["untrained"].get(t, float("nan"))
+                lines.append(f"{nm:<10} {t:<13} {v:7.3f} {u:10.3f} {v - u:7.3f}")
+        return "\n".join(lines)
+
+
+def evaluate(method, zoo, models=None, seed=0):
+    """Fit the method on half of the shared eval episodes, score its readouts on the other
+    half, for each trained model and for an untrained copy of the same architecture."""
+    data = zoo.eval_set
+    n = data["y"].shape[0]
+    perm = torch.randperm(n, generator=torch.Generator().manual_seed(seed)).to(data["y"].device)
+    fit_d, test_d = _subset(data, perm[: n // 2]), _subset(data, perm[n // 2:])
+    rep = Report(method=getattr(method, "name", type(method).__name__), n_test=n - n // 2, models={})
+    for nm in models or zoo.names:
+        res = {}
+        for tag, untrained in [("trained", False), ("untrained", True)]:
+            model = zoo.load(nm, untrained=untrained)
+            method.fit(model, fit_d)
+            res[tag] = _score(method.readout(model, test_d), test_d)
+        rep["models"][nm] = res
+    return rep
+
+
+def _load_method(spec, layer):
+    if spec in BUILTIN:
+        return BUILTIN[spec](layer=layer) if spec == "linear_probe" else BUILTIN[spec]()
+    path, _, cls = spec.partition(":")
+    s = importlib.util.spec_from_file_location("user_method", path)
+    mod = importlib.util.module_from_spec(s); s.loader.exec_module(mod)
+    return getattr(mod, cls)()
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Score an interpretability method against the Kalman answer key")
+    ap.add_argument("--zoo", default=DEFAULT_REPO, help="Hugging Face repo id or local zoo folder")
+    ap.add_argument("--method", default="linear_probe", help="built-in name or path/to/file.py:ClassName")
+    ap.add_argument("--analysis", choices=["patching"], help="run a built-in causal analysis instead")
+    ap.add_argument("--models", nargs="*", help="subset of zoo model names (default: all)")
+    ap.add_argument("--layer", type=int, default=-1, help="layer for linear_probe (default: last)")
+    ap.add_argument("--device", default=None)
+    ap.add_argument("--out", default=None, help="write the full report as JSON")
+    a = ap.parse_args()
+
+    zoo = load_zoo(a.zoo, device=a.device)
+    if a.analysis == "patching":
+        rep = {}
+        for nm in a.models or zoo.names:
+            heat, gt = patching(zoo.load(nm), zoo.eval_set)
+            rep[nm] = {"heat": heat, **gt}
+            print(f"{nm:<10} shift vs Bayes-optimal: ratio {gt['shift_vs_bayes_ratio']:.3f}, "
+                  f"cosine {gt['shift_vs_bayes_cosine']:.3f}; strongest head "
+                  f"layer {int(np.unravel_index(np.abs(np.array(heat)).argmax(), np.array(heat).shape)[0])}, "
+                  f"head {int(np.unravel_index(np.abs(np.array(heat)).argmax(), np.array(heat).shape)[1])}")
+    else:
+        rep = evaluate(_load_method(a.method, a.layer), zoo, a.models)
+        print(rep.summary())
+    if a.out:
+        with open(a.out, "w") as f:
+            json.dump(rep, f, indent=1)
+
+
+if __name__ == "__main__":
+    main()
