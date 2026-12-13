@@ -7,9 +7,9 @@ on the data and can't be read off the timestep. The exact Kalman filter (oracle 
 and R) is the answer key. A small causal transformer with a linear input projection
 is trained to predict the next measurement. Data is generated on the GPU.
 
-  python kalman_pipeline.py --pos none --seed 0 --out runs/nope_s0
-  python kalman_pipeline.py --pos rope --seed 1 --out runs/rope_s1
-  python kalman_pipeline.py --steps 50 --out smoke                 # smoke test
+  kalmanterp train --pos none --seed 0 --out runs/nope_s0
+  kalmanterp train --pos rope --seed 1 --out runs/rope_s1
+  kalmanterp train --steps 50 --out smoke                          # smoke test
 
 Outputs in --out:
   model.pt        weights + config
@@ -312,7 +312,7 @@ def gap_to_kf(model, d, per_t=False, keep=None, bank=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--steps", type=int, default=20000)
+    ap.add_argument("--steps", type=int, default=40000)
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--T", type=int, default=64)
     ap.add_argument("--p_drop", type=float, default=0.2)
@@ -320,7 +320,7 @@ def main():
     ap.add_argument("--layers", type=int, default=4)
     ap.add_argument("--heads", type=int, default=4)
     ap.add_argument("--pos", choices=["none", "rope"], default="none")
-    ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--clip", type=float, default=1.0, help="gradient-norm clip")
     ap.add_argument("--n_eval", type=int, default=512)
     ap.add_argument("--seed", type=int, default=0)

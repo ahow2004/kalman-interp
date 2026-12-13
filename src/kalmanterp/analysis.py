@@ -4,7 +4,7 @@ All models are evaluated on ONE shared held-out set (fixed seed), saved as
 shared_eval.npz, so every probe, baseline and patching result lines up on the
 same trajectories.
 
-  kalmanterp-analyze --runs final/nope_s0 final/rope_s0 ... --out analysis
+  kalmanterp analyze --runs runs/nope_s0 runs/rope_s0 ... --out analysis
 
 Outputs in --out:
   shared_eval.npz        shared held-out episodes with full KF and filter-bank ground truth

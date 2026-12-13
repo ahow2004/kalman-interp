@@ -1,6 +1,8 @@
-"""Run every scored tool on the zoo and save the results (used for the v0.3 results).
+"""Run every scored tool on the zoo and save one JSON file per tool. This produces the
+numbers in the README's results section.
 
-    python run_tools.py --out tool_results
+    python scripts/run_tools.py --out tool_results
+    python scripts/run_tools.py --skip sae das_k       # leave some tools out
 """
 import argparse, json, os, time
 import torch
