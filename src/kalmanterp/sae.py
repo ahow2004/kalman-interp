@@ -12,7 +12,8 @@ Per Kalman variable, on the shared held-out set:
   top8_features_r2    held-out R^2 of a linear readout from the 8 features most correlated
                       with it (chosen on the fit half)
 Plus SAE health: reconstruction R^2 (variance explained), mean active features (L0) and
-the fraction of dead features. Every number is repeated for an SAE trained the same way
+the fraction of dead features. Activations are normalized to a fixed average norm during
+training (Anthropic's April 2024 recipe, via SAELens), folded back into the weights after. Every number is repeated for an SAE trained the same way
 on an untrained model of the same architecture.
 """
 import numpy as np
@@ -55,16 +56,18 @@ def _provider(acts, batch, seed):
         yield acts[idx]
 
 
-def train_sae(acts, arch="topk", expansion=8, k=16, l1=5.0, samples=4_000_000, batch=4096, seed=0):
+def train_sae(acts, arch="topk", expansion=8, k=16, l1=5.0, samples=16_000_000, batch=4096, seed=0):
     sl = _saelens()
     d_in = acts.shape[1]
     dev = str(acts.device)
     torch.manual_seed(seed)
     if arch == "topk":
-        cfg = sl.TopKTrainingSAEConfig(d_in=d_in, d_sae=d_in * expansion, k=k, device=dev)
+        cfg = sl.TopKTrainingSAEConfig(d_in=d_in, d_sae=d_in * expansion, k=k, device=dev,
+                                       normalize_activations="expected_average_only_in")
         sae = sl.TopKTrainingSAE(cfg)
     else:
-        cfg = sl.StandardTrainingSAEConfig(d_in=d_in, d_sae=d_in * expansion, l1_coefficient=l1, device=dev)
+        cfg = sl.StandardTrainingSAEConfig(d_in=d_in, d_sae=d_in * expansion, l1_coefficient=l1, device=dev,
+                                           normalize_activations="expected_average_only_in")
         sae = sl.StandardTrainingSAE(cfg)
     from sae_lens.config import SAETrainerConfig
     tcfg = SAETrainerConfig(total_training_samples=samples, train_batch_size_samples=batch,
@@ -116,7 +119,7 @@ def score_sae(sae, model, layer, ev):
     return {"health": health, "variables": out}
 
 
-def run_sae(zoo, models=None, layers=(3,), arch="topk", n_episodes=16384, samples=4_000_000,
+def run_sae(zoo, models=None, layers=(3,), arch="topk", n_episodes=16384, samples=16_000_000,
             include_untrained=True, verbose=True):
     res = {}
     ev = zoo.eval_set

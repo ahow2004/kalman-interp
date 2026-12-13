@@ -95,8 +95,9 @@ def das_layer(model, layer, k, train, test, epochs=6, batch=256, lr=1e-2, seed=0
     D = model.inp.out_features
     T = train[0]["y"].shape[1]
     torch.manual_seed(seed)
-    das = pv.LowRankRotatedSpaceIntervention(embed_dim=D, low_rank_dimension=k)
-    rnd = pv.LowRankRotatedSpaceIntervention(embed_dim=D, low_rank_dimension=k)   # untrained control
+    dev = next(model.parameters()).device
+    das = pv.LowRankRotatedSpaceIntervention(embed_dim=D, low_rank_dimension=k).to(dev)
+    rnd = pv.LowRankRotatedSpaceIntervention(embed_dim=D, low_rank_dimension=k).to(dev)   # untrained control
     iv = _intervenable(model, layer, das, pv)
     params = [p for p in iv.parameters() if p.requires_grad]
     opt = torch.optim.Adam(params, lr=lr)
@@ -120,7 +121,7 @@ def das_layer(model, layer, k, train, test, epochs=6, batch=256, lr=1e-2, seed=0
                "fidelity_das": _fidelity(_run(iv, xb, xs, tv), plain, cv, tv, T),
                "fidelity_random_subspace": _fidelity(_run(_intervenable(model, layer, rnd, pv), xb, xs, tv),
                                                     plain, cv, tv, T),
-               "fidelity_full_swap": _fidelity(_run(_intervenable(model, layer, pv.VanillaIntervention(embed_dim=D), pv),
+               "fidelity_full_swap": _fidelity(_run(_intervenable(model, layer, pv.VanillaIntervention(embed_dim=D).to(dev), pv),
                                                     xb, xs, tv), plain, cv, tv, T)}
         # does the learned subspace encode the Kalman state? project the base residual at t
         _, resid = model(xb, return_resid=True)

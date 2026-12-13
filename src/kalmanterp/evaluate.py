@@ -79,7 +79,8 @@ class LinearProbe(Method):
 
 class MLPProbe(LinearProbe):
     """Two-layer MLP probe on the residual stream at one layer (default: last). Tests whether
-    information a linear probe misses is present in nonlinear form."""
+    information a linear probe misses is present in nonlinear form. Keeps the epoch with the
+    lowest loss on a held-out fifth of the fit episodes."""
     name = "mlp_probe"
 
     def __init__(self, layer=-1, hidden=256, epochs=60, lr=3e-3, batch=4096, seed=0):
@@ -101,15 +102,26 @@ class MLPProbe(LinearProbe):
             net = torch.nn.Sequential(torch.nn.Linear(X.shape[1], self.hidden), torch.nn.GELU(),
                                       torch.nn.Linear(self.hidden, self.hidden), torch.nn.GELU(),
                                       torch.nn.Linear(self.hidden, y.shape[1])).to(X.device)
+            # early stopping on a held-out 20% of the fit episodes (split by episode)
+            ep_id = torch.arange(valid.shape[0], device=valid.device)[:, None].expand_as(valid)[valid]
+            is_val = (ep_id % 5 == 0)
+            Xt, yt, Xv, yv = X[~is_val], y[~is_val], X[is_val], y[is_val]
             opt = torch.optim.Adam(net.parameters(), lr=self.lr, weight_decay=1e-4)
             sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, self.epochs)
+            best, best_state = float("inf"), None
             for _ in range(self.epochs):
-                perm = torch.randperm(len(X), generator=g).to(X.device)
-                for i in range(0, len(X), self.batch):
+                net.train()
+                perm = torch.randperm(len(Xt), generator=g).to(X.device)
+                for i in range(0, len(Xt), self.batch):
                     j = perm[i:i + self.batch]
-                    loss = ((net(X[j]) - y[j]) ** 2).mean()
+                    loss = ((net(Xt[j]) - yt[j]) ** 2).mean()
                     opt.zero_grad(); loss.backward(); opt.step()
                 sched.step()
+                with torch.no_grad():
+                    v = float(((net(Xv) - yv) ** 2).mean())
+                if v < best:
+                    best, best_state = v, {k: t.clone() for k, t in net.state_dict().items()}
+            net.load_state_dict(best_state)
             self.nets[name], self.ystats[name] = net.eval(), (ym, ys)
 
     def readout(self, model, data):
