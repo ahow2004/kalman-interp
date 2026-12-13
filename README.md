@@ -6,21 +6,15 @@ kalman-interp is a ground-truth benchmark for interpretability tools. It trains 
 
 The task is built so the answer key can't be faked. Measurements drop out at random, and measurement and process noise are drawn fresh for every episode. The filter's covariance and gain therefore depend on the data, and a probe can't score well just by reading the timestep. The model gets no noise parameters and has to infer them in context.
 
-Status: early research code. Training, ground truth and head-level patching hooks are in place. Probe, baseline and patching analyses are being added.
+Status: early research code. Training, ground truth, a trained model zoo, and evaluation of probes and head patching against the answer key are in place. SAE and DAS scoring come next.
 
 ## Installation
 
 ```bash
-pip install kalmanterp
+pip install "kalmanterp[all]"
 ```
 
-Or from source:
-
-```bash
-git clone https://github.com/ahow2004/kalman-interp.git
-cd kalman-interp
-pip install -e .
-```
+`kalmanterp[zoo]` adds the Hugging Face download for the model zoo and `kalmanterp[plots]` adds matplotlib. Plain `pip install kalmanterp` gives training and evaluation only.
 
 Match the PyTorch build to your GPU driver. On a CUDA 12.8 driver, for example:
 
@@ -30,84 +24,74 @@ pip install torch --index-url https://download.pytorch.org/whl/cu128
 
 ## Quick Start
 
-Smoke test, then train one model:
+Score the built-in linear probe on every model in the zoo:
 
 ```bash
-kalmanterp-train --steps 50 --out smoke
-kalmanterp-train --pos none --seed 0 --out runs/nope_s0
+kalmanterp-eval --method linear_probe
 ```
 
-From a clone of the repo, train the full sweep, with no positional embeddings (NoPE) and with RoPE at three seeds each, in parallel on one GPU:
+The zoo downloads from [ahow2004/kalmanterp-zoo](https://huggingface.co/ahow2004/kalmanterp-zoo) the first time. Each line of the report gives the probe's held-out R² against the Kalman ground truth, the same probe's R² on an untrained model of the same architecture, and the lift between the two.
+
+Score your own method:
+
+```python
+import kalmanterp as kt
+
+class MyMethod(kt.Method):
+    name = "my_method"
+    def fit(self, model, data):          # optional: fit on half of the shared eval set
+        ...
+    def readout(self, model, data):      # return {target: tensor (n, T, k)}
+        ...
+
+report = kt.evaluate(MyMethod(), kt.load_zoo())
+print(report.summary())
+```
+
+or from the command line:
 
 ```bash
-./sweep.sh
+kalmanterp-eval --method my_method.py:MyMethod --out report.json
 ```
 
-Training prints how far the model's next-measurement prediction is from the optimal filter. `excess_pct` is the model's error over the filter's, so 0 means it matches the filter.
+Readout targets are `state_xh` (the Kalman state estimate), `log_cov_diag` (log of the covariance diagonal) and `gain_K` (the four Kalman gains). A method can report any subset. Gains are scored only on steps where a measurement arrived, and the first four steps of each episode are left out because the prior dominates there.
+
+Run the head-patching analysis on the zoo:
+
+```bash
+kalmanterp-eval --analysis patching
+```
+
+This drops three measurements, patches each attention head from the corrupted run into the clean one, and compares each model's shift in prediction with the Bayes-optimal filter's shift.
+
+## The Model Zoo
+
+Six 4-layer transformers, without positional embeddings (NoPE) or with RoPE, three seeds each, trained for 40,000 steps at learning rate 1e-3. Error is measured above the Bayes-optimal filter bank on a shared held-out set of 2,048 episodes:
+
+| | NoPE | RoPE |
+| --- | --- | --- |
+| In distribution | 2.9–4.2% | 1.3–2.0% |
+| 50% dropout | 8.4–14.8% | 7.7–9.8% |
+| Double length, positions in training range | 63–71% | 1,800–16,900% |
+
+The best fixed-window linear filter is 34% above optimal in distribution. Model details are in the [zoo's model card](https://huggingface.co/ahow2004/kalmanterp-zoo).
+
+## Train Your Own
+
+```bash
+kalmanterp-train --pos none --seed 0 --lr 1e-3 --steps 40000 --out runs/nope_s0
+kalmanterp-analyze --runs runs/nope_s0 --out analysis
+```
+
+`kalmanterp-train` writes the weights, the run's eval set with full ground truth, residual-stream activations at every layer, and training and out-of-distribution metrics scored against both the oracle Kalman filter and the Bayes-optimal filter bank. `kalmanterp-analyze` runs probes with controls, fixed-window linear baselines and head patching across a set of runs on one shared eval set, and saves the figures. `sweep.sh` and `checks.sh` hold the multi-run settings used to build the zoo.
 
 ## The Task
 
 - System: 2D constant-velocity target, state `[px, py, vx, vy]`, with noisy position measurements.
 - Dropouts: each measurement goes missing with probability 0.2 (`--p_drop`). The model sees a zeroed measurement and a missing flag.
 - Noise: measurement noise sd is drawn log-uniform in [0.3, 3.0] and process noise intensity in [0.01, 0.2], fresh for each episode.
-- Answer key: an exact Kalman filter that knows each episode's noise levels, run alongside the simulation.
+- Answer key: an exact Kalman filter that knows each episode's noise levels, plus a Bayes-optimal filter bank (a static multiple-model filter over a 16×16 noise grid) that has to infer them like the model does.
 - Model: causal transformer, 4 layers, 4 heads, width 128. Measurements enter through a linear projection with no tokenization, and the model predicts the next measurement.
-
-## Outputs
-
-Each run writes to its `--out` folder:
-
-| File | Contents |
-| --- | --- |
-| `model.pt` | Weights and training config |
-| `eval_set.npz` | 512 held-out episodes with full ground truth: true state `x`, measurements `y`, `mask`, filter estimate `xh`, covariance `P`, gain `K` (zero on dropouts), `K_full` (gain if observed), next-measurement prediction `pred_next` and its covariance `S_next`, plus each episode's `q` and `r` |
-| `resid_eval.npz` | Residual stream after the input projection and after every layer on the eval set (`L0` to `L4`, float16) |
-| `metrics.json` | Training curve, excess error by timestep, and out-of-distribution results |
-
-The out-of-distribution evals are double context length (`long_T2x`), double length restricted to coordinates seen in training (`long_T2x_inrange`), heavier dropout (`drop_0.5`) and measurement noise 2 to 5 times the training maximum (`noise_2to5x`).
-
-## What You Can Do
-
-Probe the residual stream for the filter's state estimate:
-
-```python
-import numpy as np
-
-ev = np.load("runs/nope_s0/eval_set.npz")
-rs = np.load("runs/nope_s0/resid_eval.npz")
-
-X = rs["L2"].astype(np.float32).reshape(-1, rs["L2"].shape[-1])   # layer 2, every timestep
-Y = ev["xh"].reshape(-1, 4)                                        # Kalman estimate [px, py, vx, vy]
-
-Xb = np.hstack([X, np.ones((len(X), 1), np.float32)])
-W = np.linalg.solve(Xb.T @ Xb + 1e-2 * np.eye(Xb.shape[1]), Xb.T @ Y)
-r2 = 1 - ((Xb @ W - Y) ** 2).sum(0) / ((Y - Y.mean(0)) ** 2).sum(0)
-print(r2)
-```
-
-Use held-out data for real results. When probing the gain, fit only on observed timesteps (`mask == 1`), or use `K_full`, so the probe can't score by reading the dropout flag. Compare covariance probes against a baseline that sees only the timestep.
-
-Patch one attention head from a run with a dropout gap into a clean run:
-
-```python
-import torch
-import kalmanterp as kp
-
-ck = torch.load("runs/nope_s0/model.pt")
-cfg = ck["config"]
-model = kp.Tracker(d=cfg["d"], layers=cfg["layers"], heads=cfg["heads"], pos=cfg["pos"])
-model.load_state_dict(ck["state_dict"]); model.eval()
-
-d = kp.generate(256, 64, torch.Generator().manual_seed(0), "cpu")
-clean = kp.to_inputs(d)
-corrupt = clean.clone(); corrupt[:, 40:43] = 0          # drop measurements at t = 40, 41, 42
-
-out_clean, _ = kp.run_with_head_cache(model, clean)
-_, z_corrupt = kp.run_with_head_cache(model, corrupt)    # per-head outputs, one per layer
-patched = kp.run_with_head_patch(model, clean, layer=1, head=2, src_z=z_corrupt[1], t=42)
-```
-
-`run_with_head_cache` returns every head's output at every layer, shaped `(batch, heads, time, d_head)`. `run_with_head_patch` swaps one head's output in from another run at chosen timesteps.
 
 ## Related Work
 
@@ -116,6 +100,7 @@ patched = kp.run_with_head_patch(model, clean, layer=1, head=2, src_z=z_corrupt[
 - Shai et al., Transformers Represent Belief State Geometry in Their Residual Stream, 2024
 - HMM belief-state benchmark for transformer state-dynamics interpretability, 2026 (arXiv 2605.20824)
 - Gupta, Arcuschin, Kwa and Garriga-Alonso, InterpBench, 2024 (arXiv 2407.14494)
+- Kazemnejad, Padhi, Natesan Ramamurthy, Das and Reddy, The Impact of Positional Encoding on Length Generalization in Transformers, NeurIPS 2023 (arXiv 2305.19466)
 
 ## Author
 

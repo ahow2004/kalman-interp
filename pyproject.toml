@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kalmanterp"
-version = "0.1.0"
+version = "0.2.0"
 description = "A Kalman-filter ground-truth benchmark for interpretability tools"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -17,8 +17,15 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 
+[project.optional-dependencies]
+zoo = ["huggingface_hub>=0.20"]
+plots = ["matplotlib>=3.7"]
+all = ["huggingface_hub>=0.20", "matplotlib>=3.7"]
+
 [project.urls]
 Homepage = "https://github.com/ahow2004/kalman-interp"
 
 [project.scripts]
 kalmanterp-train = "kalmanterp.pipeline:main"
+kalmanterp-eval = "kalmanterp.evaluate:main"
+kalmanterp-analyze = "kalmanterp.analysis:main"
