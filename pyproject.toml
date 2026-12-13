@@ -21,7 +21,8 @@ classifiers = [
 zoo = ["huggingface_hub>=0.20"]
 plots = ["matplotlib>=3.7"]
 das = ["pyvene>=0.1.8"]
-all = ["huggingface_hub>=0.20", "matplotlib>=3.7", "pyvene>=0.1.8"]
+sae = ["sae-lens>=6.0"]
+all = ["huggingface_hub>=0.20", "matplotlib>=3.7", "pyvene>=0.1.8", "sae-lens>=6.0"]
 
 [project.urls]
 Homepage = "https://github.com/ahow2004/kalman-interp"
