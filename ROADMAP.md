@@ -19,8 +19,9 @@ Position schemes beyond NoPE and RoPE (ALiBi, learned absolute) and a non-transf
 ## More Tools Scored
 
 - Transcoders and attribution graphs (Anthropic's open-source circuit-tracer), scored on whether the traced graph matches how the filter weights recent and old measurements.
-- SAE variants beyond the standard ReLU SAE (TopK, JumpReLU, Matryoshka), to see which recover the Kalman variables best.
-- ACDC alongside edge attribution patching, for direct comparison with InterpBench.
+- SAE variants beyond TopK and the standard L1 SAE (JumpReLU, Matryoshka, gated), to see which recover the Kalman variables best. Most dictionary features die on this task at every size tried, which suggests the residual stream is too low-dimensional for wide dictionaries; variants that handle dense continuous variables are the interesting test.
+- Steering beyond difference of means: optimized steering vectors and DAS-derived directions, scored with the same exact counterfactual.
+- Edge-level attribution patching (EAP) and ACDC. The current circuit scoring ranks whole heads, and no small head set is faithful; edge-level methods test whether a sparse circuit exists at finer grain. ACDC also gives a direct comparison with InterpBench.
 - Output lens: decode each layer's running prediction and check where it converges on the filter's answer.
 - DAS illusion checks: apply the diagnostics for illusory subspaces described by Makelov et al. (2023), and add multi-position interventions, to separate real state variables from optimized artifacts.
 
